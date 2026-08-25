@@ -310,3 +310,33 @@ else
   echo "starship not found — install with: pkg install starship"
 fi
 
+# ---------- Quick local file server ----------
+# Usage:
+#   server         -> serve $PWD on port 8000
+#   server 3000    -> serve $PWD on port 3000
+# Tries python3 -> python -> php -> busybox, in that order, since Termux
+# setups vary in what's installed. Also prints your LAN IP (if findable)
+# so you can hit it from another device (e.g. your phone's browser) on
+# the same network, not just localhost.
+server() {
+  local port="${1:-8000}"
+  local lan_ip
+  lan_ip="$(ip -4 addr show 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 | grep -v '^127\.' | head -n1)"
+
+  echo "Serving $(pwd)"
+  echo "  http://localhost:$port"
+  [[ -n "$lan_ip" ]] && echo "  http://$lan_ip:$port  (LAN)"
+
+  if command -v python3 >/dev/null 2>&1; then
+    python3 -m http.server "$port"
+  elif command -v python >/dev/null 2>&1; then
+    python -m http.server "$port" 2>/dev/null || python -m SimpleHTTPServer "$port"
+  elif command -v php >/dev/null 2>&1; then
+    php -S "0.0.0.0:$port"
+  elif command -v busybox >/dev/null 2>&1; then
+    busybox httpd -f -p "$port" -h "$(pwd)"
+  else
+    echo "No suitable server found — install one with: pkg install python"
+    return 1
+  fi
+}
