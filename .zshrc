@@ -7,28 +7,51 @@ export EDITOR=nvim
 export VISUAL=nvim
 alias n='nvim'
 
-# ---------- Esc -> edit current line in nvim (no modal editing) ----------
-# Standard emacs-style zle keymap stays active (no `bindkey -v`), so all
-# normal C-a/C-e/C-w/arrows/backspace behavior "just works" with zsh's
-# built-in defaults — nothing below needs to special-case vi quirks anymore.
+# ---------- C-e -> edit current line in nvim (no modal editing) ----------
+# zsh auto-picks vi vs emacs keymap by pattern-matching $EDITOR/$VISUAL,
+# and "nvim" matches that pattern (it contains "vi"). Without an explicit
+# override, that means Esc silently drops into vi command-mode — which is
+# exactly the "nothing types until I press i" symptom. Force emacs mode so
+# our EDITOR=nvim setting above doesn't change zle's keybinding behavior.
+bindkey -e
 #
-# KEYTIMEOUT is in hundredths of a second: how long zle waits after ESC to
-# see if more bytes are coming before deciding "that was just Esc". Esc is
-# also the first byte of every arrow/function-key escape sequence (ESC [ D,
-# etc.), so this window is what lets zle tell a lone Esc press apart from
-# the start of one of those sequences. 20 (200ms) is enough headroom for
-# Termux (soft keyboard / bluetooth / any ssh hop) to deliver the rest of a
-# sequence, while still feeling immediate for a plain Esc tap.
+# Standard emacs-style zle keymap stays active, so all normal C-a/C-w/
+# arrows/backspace behavior "just works" with zsh's built-in defaults.
+#
+# KEYTIMEOUT (hundredths of a second) still matters here even though it's
+# no longer driving a custom Esc widget: arrow keys, Home/End, etc. all
+# arrive as multi-byte ESC-prefixed sequences (ESC [ A, ESC O F, ...), and
+# this is how long zle waits to see if more bytes are coming before
+# treating a lone ESC as just ESC. 20 (200ms) is enough headroom for
+# Termux (soft keyboard / bluetooth / any ssh hop) to deliver the rest of
+# a sequence.
 export KEYTIMEOUT=20
 
 autoload -Uz edit-command-line
 zle -N edit-command-line
 bindkey '^X^E' edit-command-line   # readline-standard alternate binding
-bindkey '\e' edit-command-line     # plain Esc -> open the current prompt buffer in nvim
+
+# C-e is unambiguous (it's a single control byte, not a shared ESC
+# prefix), so no disambiguation logic is needed at all — this replaces
+# the old Esc-based widget outright.
+#
+# C-e normally means "end of line" in emacs-style keymaps, so this stays
+# context-aware to avoid losing that: first press moves to end of line as
+# usual; pressing it again once you're already there opens nvim.
+_eol_or_edit_command_line() {
+  if [[ $CURSOR -eq $#BUFFER ]]; then
+    zle edit-command-line
+  else
+    zle end-of-line
+  fi
+}
+zle -N _eol_or_edit_command_line
+bindkey '^E' _eol_or_edit_command_line
 
 # ---------- Cargo ----------
-export CARGO_HOME="$HOME/.cargo"
-export CARGO_TARGET_DIR="$HOME/.cargo-target"   # single shared target dir, no per-project bloat
+# Deliberately literal dir names per your setup, not the tool defaults.
+export CARGO_HOME="$HOME/.CARGO_HOME"
+export CARGO_TARGET_DIR="$HOME/.CARGO_TARGET_DIR"   # single shared target dir, no per-project bloat
 mkdir -p "$CARGO_TARGET_DIR"
 export PATH="$CARGO_HOME/bin:$PATH"
 
@@ -92,6 +115,10 @@ sw() {
 ZSH_PLUGIN_DIR="$HOME/.zsh/plugins"
 mkdir -p "$ZSH_PLUGIN_DIR"
 
+# Returns 0 and sources the plugin if it's present (cloning it first if
+# needed); returns 1 if it's still missing after that (e.g. offline on
+# first run). Callers MUST check the return value instead of assuming
+# success, otherwise a failed clone fails silently.
 _zsh_plugin_load() {
   local repo="$1" name="$2" entry="$3"
   local dir="$ZSH_PLUGIN_DIR/$name"
@@ -99,7 +126,11 @@ _zsh_plugin_load() {
     echo "Cloning $name..."
     git clone --depth=1 "$repo" "$dir" 2>/dev/null
   fi
-  [[ -f "$dir/$entry" ]] && source "$dir/$entry"
+  if [[ -f "$dir/$entry" ]]; then
+    source "$dir/$entry"
+    return 0
+  fi
+  return 1
 }
 
 # 1. Auto-closing/pairing brackets & quotes
@@ -121,9 +152,27 @@ bindkey '^[[B' history-substring-search-down
 bindkey '^[OA' history-substring-search-up
 bindkey '^[OB' history-substring-search-down
 
-# 3. Inline ghost-text suggestions (history + path/completion based)
+# 3. Completion engine
+mkdir -p "$HOME/.zsh/cache"
 autoload -Uz compinit
-compinit -u -d "$HOME/.zcompdump"
+
+# compinit's full mode re-stats every function file under $fpath and does
+# a security check on each — this is the single biggest startup-latency
+# offender on Termux's slower filesystem, and it was previously happening
+# on EVERY shell start regardless of whether anything had changed. Only
+# do the full rebuild once a day; otherwise trust the existing dump.
+if [[ -n "$HOME/.zcompdump"(#qN.mh+24) ]]; then
+  compinit -C -d "$HOME/.zcompdump"   # dump is fresh (<24h old): skip checks
+else
+  compinit -u -d "$HOME/.zcompdump"   # stale or missing: rebuild
+fi
+
+# Byte-compile the dump so zsh loads it as bytecode instead of re-parsing
+# the text file on every start. Runs in the background so it never adds
+# to prompt latency.
+if [[ -s "$HOME/.zcompdump" && ( ! -s "$HOME/.zcompdump.zwc" || "$HOME/.zcompdump" -nt "$HOME/.zcompdump.zwc" ) ]]; then
+  { zcompile "$HOME/.zcompdump" } &!
+fi
 
 # ---------- Completion behavior ----------
 # compinit alone only gives bare completion (list or beep-on-ambiguous).
@@ -135,59 +184,73 @@ zstyle ':completion:*' use-cache on             # cache completion results acros
 zstyle ':completion:*' cache-path "$HOME/.zsh/cache"   # ...doesn't help git's file-status list (that
                                                         # has to be live) but speeds up things like
                                                         # branch/tag/ref completion that git supports caching for
-zstyle ':completion:*' menu no                  # let fzf-tab drive selection instead of zsh's own menu
 zstyle ':completion:*:descriptions' format '[%d]'
 zstyle ':completion:*:git-checkout:*' sort false
 setopt ALWAYS_TO_END    # move cursor to end of word after an accepted completion
 setopt COMPLETE_IN_WORD # allow completing from the middle of a word
 
+# Without this, zsh's filename generation (which completion is built on)
+# skips dotfiles/dot-dirs unless you've already typed a leading '.' — so
+# hidden entries never showed up in the tab popup even though `ls`/eza
+# were configured to show them. This makes hidden files eligible
+# candidates the same as everything else, no leading dot required.
+setopt GLOB_DOTS
+
 # fzf-tab: replaces zsh's own (synchronous, full-grid) completion menu with
-# fzf's lazy fuzzy filtering — this is what actually closes the gap with
-# fish's snappiness, especially for heavy completers like git's.
-# Requires fzf itself: pkg install fzf
-# Must load after compinit but before widget-wrapping plugins (autosuggestions,
-# syntax highlighting) below.
-_zsh_plugin_load "https://github.com/Aloxaf/fzf-tab" \
-  "fzf-tab" "fzf-tab.plugin.zsh"
+# fzf's lazy fuzzy filtering. Requires the `fzf` binary itself, separately
+# from the plugin script. If either is missing, fall back to zsh's own
+# selectable menu (`menu select`) instead of silently having no popup at
+# all — this is what was actually broken before.
+# Must load after compinit but before widget-wrapping plugins
+# (autosuggestions, syntax highlighting) below.
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "fzf not found — install with: pkg install fzf (needed for the fuzzy tab-completion popup)"
+fi
 
-zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -a --icons=always --color=always $realpath'
-zstyle ':fzf-tab:complete:(git-add|git-diff|git-restore):*' fzf-preview 'git diff --color=always -- $word'
-zstyle ':fzf-tab:*' switch-group '<' '>'
+if command -v fzf >/dev/null 2>&1 && _zsh_plugin_load "https://github.com/Aloxaf/fzf-tab" "fzf-tab" "fzf-tab.plugin.zsh"; then
+  zstyle ':completion:*' menu no
+  zstyle ':fzf-tab:complete:cd:*' fzf-preview 'eza -a --icons=always --color=always $realpath'
+  zstyle ':fzf-tab:complete:(git-add|git-diff|git-restore):*' fzf-preview 'git diff --color=always -- $word'
+  zstyle ':fzf-tab:*' switch-group '<' '>'
+else
+  echo "fzf-tab unavailable — using zsh's built-in completion menu instead"
+  zstyle ':completion:*' menu select
+fi
 
-_zsh_plugin_load "https://github.com/zsh-users/zsh-autosuggestions" \
-  "zsh-autosuggestions" "zsh-autosuggestions.zsh"
+if _zsh_plugin_load "https://github.com/zsh-users/zsh-autosuggestions" \
+  "zsh-autosuggestions" "zsh-autosuggestions.zsh"; then
+  # Try history first; if nothing matches, fall back to completion (e.g. paths)
+  ZSH_AUTOSUGGEST_STRATEGY=(history completion)
+  ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'   # dim grey ghost text, no bg
+  ZSH_AUTOSUGGEST_USE_ASYNC=1
 
-# Try history first; if nothing matches, fall back to completion (e.g. paths)
-ZSH_AUTOSUGGEST_STRATEGY=(history completion)
-ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=8'   # dim grey ghost text, no bg
-ZSH_AUTOSUGGEST_USE_ASYNC=1
+  # Accept: -> (right arrow) or End accepts the full suggestion if one is
+  # showing; otherwise falls back to normal cursor movement.
+  _accept_suggestion_or_forward() {
+    if [[ -n $POSTDISPLAY ]]; then
+      zle autosuggest-accept
+    else
+      zle forward-char
+    fi
+  }
+  zle -N _accept_suggestion_or_forward
+  bindkey '^[[C' _accept_suggestion_or_forward
+  bindkey '^[OC' _accept_suggestion_or_forward
 
-# Accept: -> (right arrow) or End accepts the full suggestion if one is
-# showing; otherwise falls back to normal cursor movement.
-_accept_suggestion_or_forward() {
-  if [[ -n $POSTDISPLAY ]]; then
-    zle autosuggest-accept
-  else
-    zle forward-char
-  fi
-}
-zle -N _accept_suggestion_or_forward
-bindkey '^[[C' _accept_suggestion_or_forward
-bindkey '^[OC' _accept_suggestion_or_forward
+  _accept_suggestion_or_eol() {
+    if [[ -n $POSTDISPLAY ]]; then
+      zle autosuggest-accept
+    else
+      zle end-of-line
+    fi
+  }
+  zle -N _accept_suggestion_or_eol
+  bindkey '^[[F' _accept_suggestion_or_eol
+  bindkey '^[OF' _accept_suggestion_or_eol
 
-_accept_suggestion_or_eol() {
-  if [[ -n $POSTDISPLAY ]]; then
-    zle autosuggest-accept
-  else
-    zle end-of-line
-  fi
-}
-zle -N _accept_suggestion_or_eol
-bindkey '^[[F' _accept_suggestion_or_eol
-bindkey '^[OF' _accept_suggestion_or_eol
-
-# ^F still accepts one word at a time
-bindkey '^F' forward-word
+  # ^F still accepts one word at a time
+  bindkey '^F' forward-word
+fi
 
 # 4. Command / subcommand syntax highlighting (must load LAST — after
 #    autosuggestions, or the ghost text can get miscolored)
@@ -213,17 +276,36 @@ alias -- -='cd -'          # jump to previous dir
 alias cl='clear'
 alias ex='exit'
 
+# ---------- Cached shell-integration eval (zoxide, starship) ----------
+# `eval "$(tool init zsh)"` spawns the binary and re-parses its output on
+# EVERY shell start. On Termux's slower exec/IO this is real, measurable
+# startup lag for something that only changes when the tool itself is
+# upgraded. Generate the init script once, cache it to a file, and just
+# `source` that file on subsequent starts — only regenerate if the cache
+# is missing or older than the binary itself.
+_zsh_cache_eval() {
+  local cache_name="$1" bin="$2"
+  shift 2
+  local cache_file="$HOME/.zsh/cache/${cache_name}.zsh"
+  local bin_path
+  bin_path="$(command -v "$bin")"
+  if [[ ! -s "$cache_file" || "$bin_path" -nt "$cache_file" ]]; then
+    "$@" > "$cache_file" 2>/dev/null
+  fi
+  source "$cache_file"
+}
+
 # ---------- zoxide (smarter cd, aliased to z; also replaces cd) ----------
 if command -v zoxide >/dev/null 2>&1; then
-  eval "$(zoxide init zsh --cmd z)"
-  eval "$(zoxide init zsh --cmd cd)"
+  _zsh_cache_eval zoxide-z  zoxide zoxide init zsh --cmd z
+  _zsh_cache_eval zoxide-cd zoxide zoxide init zsh --cmd cd
 else
   echo "zoxide not found — install with: pkg install zoxide"
 fi
 
 # ---------- Starship prompt ----------
 if command -v starship >/dev/null 2>&1; then
-  eval "$(starship init zsh)"
+  _zsh_cache_eval starship starship starship init zsh
 else
   echo "starship not found — install with: pkg install starship"
 fi
