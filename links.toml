@@ -1,0 +1,9 @@
+# Edit this file to setup symkinks.
+# Format: 
+# Path inside ~/dotfiles/  = Desired destination at which symlinked.
+
+[links]
+".zshrc"         = "~/.zshrc"
+"starship.toml"  = "~/.config/starship.toml"
+".termux"        = "~/.termux"
+
