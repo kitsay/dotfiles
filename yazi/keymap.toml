@@ -1,0 +1,5 @@
+[[mgr.prepend_keymap]]
+on   = [ "c", "p" ]
+run  = 'shell --block -- ~/dotfiles/unifile.py %s'
+desc = "Pack selected files with git repo paths"
+
