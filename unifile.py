@@ -20,8 +20,8 @@ def main():
     out_dir = Path("~/tmp").expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    output_file = out_dir / "yazi_packed_context.txt"
-    path_list_file = out_dir / "yazi_selected_paths.txt"
+    output_file = out_dir / "copy.txt"
+    path_list_file = out_dir / "file_list.txt"
 
     paths = [Path(p) for p in sys.argv[1:] if os.path.isfile(p)]
 

@@ -8,7 +8,7 @@ export VISUAL=nvim
 alias n='nvim'
 
 # Load custom prompt
-[[ -f ~/.dotfiles/prompt.zsh ]] && source ~/.dotfiles/prompt.zsh
+[[ -f ~/dotfiles/prompt.zsh ]] && source ~/dotfiles/prompt.zsh
 
 
 

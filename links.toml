@@ -6,4 +6,6 @@
 ".zshrc"         = "~/.zshrc"
 "starship.toml"  = "~/.config/starship.toml"
 ".termux"        = "~/.termux"
+"yazi"       = "~/.config/yazi"
+
 
