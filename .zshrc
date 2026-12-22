@@ -308,12 +308,6 @@ else
   echo "zoxide not found — install with: pkg install zoxide"
 fi
 
-# ---------- Starship prompt ----------
-if command -v starship >/dev/null 2>&1; then
-  _zsh_cache_eval starship starship starship init zsh
-else
-  echo "starship not found — install with: pkg install starship"
-fi
 
 # ---------- Quick local file server ----------
 # Usage:
