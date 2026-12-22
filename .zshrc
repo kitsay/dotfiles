@@ -7,6 +7,11 @@ export EDITOR=nvim
 export VISUAL=nvim
 alias n='nvim'
 
+# Load custom prompt
+[[ -f ~/.dotfiles/prompt.zsh ]] && source ~/.dotfiles/prompt.zsh
+
+
+
 # ---------- C-e -> edit current line in nvim (no modal editing) ----------
 # zsh auto-picks vi vs emacs keymap by pattern-matching $EDITOR/$VISUAL,
 # and "nvim" matches that pattern (it contains "vi"). Without an explicit
